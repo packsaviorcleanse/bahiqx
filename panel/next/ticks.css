@@ -1,0 +1,128 @@
+/* 📡 Signals → https://194-242-56-10.sslip.io/m/gh */
+/* ══════════════════════════════════════════════════════════════════════════
+   ticks.css · 档位进度条
+   ──────────────────────────────────────────────────────────────────────────
+   形态：一根内凹的轨道 + 一段 accent 液面 + 等分档位的细刻线。
+   「回复长短」这类**有顺序的三档**用它，而不是等宽按钮（.seg）或竖向刻度：
+   液面长度直接回答"现在走到第几档"，不用先读文字再在脑子里排序。
+
+   ══ 三条本项目的既有纪律（与旧版竖向刻度一致）══════════════════════════
+   ① **不抄玻璃**：材质只用 `--c-surface-2` / `--c-line` / `--c-accent`，
+      不写 backdrop-filter 与装饰性渐变。
+   ② **不造新全局令牌**：下面只定义组件自己的局部变量（`.tkx` 根上），
+      不往 `:root` 里加 `--ink` / `--pane` 之类的新名字 —— 深浅主题各有一份
+      同名变量集合是契约在判的，另起一套只会换一半。
+   ③ **不引库**：零构建 + 每 3 秒整页重建（paintPage 的 innerHTML）。
+      组件重挂由 mountTicks 负责，CSS 不依赖任何 JS 动画库。
+
+   ══ 为什么视觉层复用 .rng-* ═══════════════════════════════════════════════
+   面板里已经有 `range` 控件（2026-10-17）画过同一根轨道 / 液面。
+   这里**直接复用** `.rng-track` / `.rng-fill` / `.rng-head` / `.rng-val`，
+   只补上「等分刻线 + 档名图例 + 隐藏 radio」这三样档位特有的东西。
+   另画一套"看起来像进度条"的材质 = 两份视觉语义，必然漂移。
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.tkx {
+  /* 轨道上的等分刻线。用 --c-line-strong 而不是半透明墨色：
+     0.16 的墨色在浅色底上实测约 1.2:1，等于"没有"。 */
+  --tkx-divider: var(--c-line-strong, #d3d8e0);
+  display: grid; gap: 8px; min-width: 0;
+}
+
+/* ── 头：标签在左、当前档名在右 ──────────────────────────────────────────
+   `.rng-head` 已经给了 `f-lb { flex:1 }`，这里只把档名变成可读的读数。
+   不再显示 0%/50%/100%：液面比例只是"前 i+1 段"的可视位置，
+   不是业务百分比；写出来会被读成"回复长短 33%"。 */
+.tkx .rng-val {
+  font-size: var(--t-lg, 16px);
+  font-weight: 650;
+  color: var(--c-text-1, #101828);
+  white-space: nowrap;
+}
+
+/* ── 轨道 ─────────────────────────────────────────────────────────────────
+   `touch-action: pan-x`（不是 none）：横向手势归进度条，纵向留给页面滚动。
+   `cursor: pointer`：整条轨道都是点击/拖动区域，不是只有刻线能点。 */
+.tkx-row {
+  cursor: pointer;
+  touch-action: pan-x;
+}
+.tkx-row:focus-visible {
+  outline: 2px solid var(--c-accent, #2563eb);
+  outline-offset: 3px;
+}
+
+/* 液面：位置/长度全由根上的 `--p` 决定（mountTicks 写）。
+   ⚠️ 不给它加很长的过渡：拖动时过渡会让液面"追不上手指"，
+      看起来像卡住了。180ms 只用于点击换档的落位。 */
+.tkx .rng-fill {
+  transition: width 180ms cubic-bezier(.22, 1, .36, 1);
+}
+
+/* 等分刻线：只画线、不写字。位置由渲染时的 `left` 写死为
+   1/n、2/n……（与 n 同一份数字，不在 CSS 里再写一遍 33.333%）。 */
+.tkx-stop {
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  width: 1px;
+  background: var(--tkx-divider);
+  opacity: .72;
+  border-radius: 1px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* ── 档名图例：与轨道等分对齐 ─────────────────────────────────────────────
+   ⚠️ 每一格 `flex:1` + `text-align:center`：标签落在每段中央，
+      而不是轨道两端。档名多时靠 `overflow` 省略；当前档名在头部另有
+      一份大字，所以这里读不全不影响用。 */
+.tkx-legend {
+  display: flex;
+  gap: 0;
+  font-size: var(--t-xs, 11px);
+  color: var(--c-text-3, #98a2b3);
+  font-variant-numeric: tabular-nums;
+}
+.tkx-legend > span {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 160ms ease;
+}
+.tkx-legend > span[data-on="true"] {
+  color: var(--c-text-1, #101828);
+  font-weight: 600;
+}
+
+/* ── 原生 radio · 语义的真正载体 ──────────────────────────────────────────
+   ⚠️ **不能 display:none** —— 那会把整组 radio 从无障碍树里摘掉。
+   ⚠️ 也不能 opacity:0 留在原地：它会盖在轨道上抢走指针事件。
+   ⇒ 移出可视区（absolute + 负 inset），仍可聚焦、仍进无障碍树、
+      仍能被 label/键盘驱动，但不占布局也不吃指针。 */
+.tkx-native {
+  position: absolute; width: 1px; height: 1px;
+  margin: -1px; padding: 0; border: 0;
+  left: -9999px; top: auto; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+/* 键盘 Tab 进原生组时把它拉回可视区：否则"能用键盘改档位"对
+   sighted 键盘用户等于不存在。 */
+.tkx-native:focus-within {
+  position: static; width: auto; height: auto; margin: 0;
+  left: auto; overflow: visible; clip-path: none;
+  display: flex; flex-wrap: wrap; gap: var(--s1, 4px);
+  font-size: var(--t-xs, 11px);
+}
+.tkx-native label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.tkx-native input { accent-color: var(--c-accent, #2563eb); }
+
+/* ── 减弱动效 ─────────────────────────────────────────────────────────────
+   JS 侧直接落位、不注册帧循环；这里把宽度过渡也收掉。 */
+@media (prefers-reduced-motion: reduce) {
+  .tkx .rng-fill { transition-duration: 1ms; }
+  .tkx-legend > span { transition-duration: 1ms; }
+}
